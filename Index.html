@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>3D Anime Prop Hunt</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+  html, body {
+    width: 100vw; height: 100vh; overflow: hidden;
+    background: #0f172a; touch-action: none; font-family: system-ui, -apple-system, sans-serif;
+  }
+  #rotateWarning {
+    position: fixed; inset: 0; background: #0f172a; color: #fff;
+    display: none; flex-direction: column; align-items: center; justify-content: center;
+    z-index: 999; text-align: center; padding: 20px;
+  }
+  @media (orientation: portrait) { #rotateWarning { display: flex; } }
+  #unsupportedScreen {
+    position: fixed; inset: 0; background: #090d16; color: #f8fafc;
+    display: none; flex-direction: column; align-items: center; justify-content: center;
+    z-index: 2000; text-align: center; padding: 24px;
+  }
+  #unsupportedScreen h1 { font-size: 22px; color: #f87171; margin-bottom: 10px; }
+  #hud {
+    position: fixed; top: 10px; left: 12px; right: 12px;
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    pointer-events: none; z-index: 10; color: #fff; font-size: 12px; font-weight: 800;
+  }
+  .tag {
+    background: rgba(15,23,42,0.82); padding: 6px 12px; border-radius: 999px;
+    border: 1px solid rgba(255,255,255,0.22);
+  }
+  #sub {
+    position: fixed; top: 48px; left: 50%; transform: translateX(-50%);
+    background: rgba(0,0,0,0.8); color: #fde047; padding: 6px 16px;
+    border-radius: 999px; font-size: 12px; font-weight: 800; z-index: 12;
+    opacity: 0; transition: opacity 0.2s; pointer-events: none; white-space: nowrap;
+  }
+  #joyBase {
+    position: fixed; bottom: 22px; left: 26px; width: 108px; height: 108px;
+    border-radius: 50%; background: rgba(255,255,255,0.16);
+    border: 2px solid rgba(255,255,255,0.35); z-index: 20;
+  }
+  #joyKnob {
+    position: absolute; top: 50%; left: 50%; width: 44px; height: 44px;
+    border-radius: 50%; background: rgba(255,255,255,0.88);
+    transform: translate(-50%, -50%); pointer-events: none;
+  }
+  #slashBtn {
+    position: fixed; bottom: 28px; right: 28px; width: 92px; height: 92px;
+    border-radius: 50%; border: 3px solid #facc15;
+    background: radial-gradient(circle at 30% 30%, #ef4444, #7f1d1d);
+    color: #fff; font-weight: 900; font-size: 13px; z-index: 20;
+    box-shadow: 0 8px 22px rgba(0,0,0,0.5);
+  }
+  #slashBtn:active { transform: scale(0.92); }
+</style>
+</head>
+<body>
+
+<div id="rotateWarning">
+  <h2>फ़ोन आड़ा (Horizontal) करें</h2>
+  <p style="opacity:0.8;margin-top:6px;">यह 3D Anime गेम सिर्फ़ Landscape में चलेगा।</p>
+</div>
+
+<div id="unsupportedScreen">
+  <h1>यह गेम आपके फ़ोन में नहीं चलेगा।</h1>
+  <p id="unsupportedReason">3D ग्राफ़िक्स / WebGL सपोर्ट नहीं मिला या परफ़ॉर्मेंस बहुत कम है।</p>
+</div>
+
+<div id="hud">
+  <div class="tag" id="roleHud">3 Seekers / 7 Hiders</div>
+  <div class="tag" id="slashHud">KATANA: 10 / 10</div>
+</div>
+<div id="sub"></div>
+
+<div id="joyBase"><div id="joyKnob"></div></div>
+<button id="slashBtn">SLASH<br><span style="font-size:10px;">(10x)</span></button>
+
+<script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+<script>
+window.GAME = window.GAME || {};
+
+(function () {
+  const unsupportedScreen = document.getElementById('unsupportedScreen');
+  const unsupportedReason = document.getElementById('unsupportedReason');
+
+  function blockGame(reason) {
+    window.GAME.blocked = true;
+    if (reason) unsupportedReason.textContent = reason;
+    unsupportedScreen.style.display = 'flex';
+  }
+  window.GAME.blockGame = blockGame;
+  window.addEventListener('error', () => blockGame('ब्राउज़र में 3D इंजन लोड नहीं हो सका।'));
+
+  function hasWebGL() {
+    try {
+      const c = document.createElement('canvas');
+      return !!(window.WebGLRenderingContext && (c.getContext('webgl2') || c.getContext('webgl') || c.getContext('experimental-webgl')));
+    } catch (_) { return false; }
+  }
+  if (typeof THREE === 'undefined' || !hasWebGL()) {
+    blockGame('आपके फ़ोन या ब्राउज़र में WebGL 3D सपोर्ट नहीं है।');
+    return;
+  }
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x93c5fd);
+  scene.fog = new THREE.Fog(0x93c5fd, 36, 120);
+  const camera = new THREE.PerspectiveCamera(65, innerWidth / innerHeight, 0.1, 240);
+
+  let renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'low-power' });
+  } catch (_) {
+    blockGame('3D Renderer शुरू नहीं हो सका।');
+    return;
+  }
+  renderer.setSize(innerWidth, innerHeight);
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+  renderer.domElement.addEventListener('webglcontextlost', e => {
+    e.preventDefault();
+    blockGame('फ़ोन की GPU मेमोरी फुल हो गई है।');
+  }, false);
+  document.body.appendChild(renderer.domElement);
+
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x334155, 1.25));
+  const sun = new THREE.DirectionalLight(0xfff7ed, 1.0);
+  sun.position.set(30, 55, 25);
+  scene.add(sun);
+
+  const subEl = document.getElementById('sub');
+  let subTimer = null;
+  function sayJP(jp, romaji) {
+    subEl.textContent = `${jp} (${romaji})`;
+    subEl.style.opacity = '1';
+    clearTimeout(subTimer);
+    subTimer = setTimeout(() => { subEl.style.opacity = '0'; }, 2200);
+    try {
+      if ('speechSynthesis' in window) {
+        const u = new SpeechSynthesisUtterance(jp);
+        u.lang = 'ja-JP'; u.rate = 1.08;
+        speechSynthesis.cancel(); speechSynthesis.speak(u);
+      }
+    } catch (_) {}
+  }
+
+  let audioCtx = null;
+  function playFX(heavy = false) {
+    try {
+      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.type = heavy ? 'sawtooth' : 'triangle';
+      o.frequency.setValueAtTime(heavy ? 520 : 780, audioCtx.currentTime);
+      o.frequency.exponentialRampToValueAtTime(85, audioCtx.currentTime + (heavy ? 0.32 : 0.16));
+      g.gain.setValueAtTime(0.2, audioCtx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + (heavy ? 0.34 : 0.17));
+      o.connect(g); g.connect(audioCtx.destination); o.start(); o.stop(audioCtx.currentTime + (heavy ? 0.35 : 0.18));
+    } catch (_) {}
+  }
+
+  const colliders = [];
+  const ground = new THREE.Mesh(
+    new THREE.PlaneGeometry(160, 160),
+    new THREE.MeshStandardMaterial({ color: 0x2f5d3a, roughness: 0.9 })
+  );
+  ground.rotation.x = -Math.PI / 2; scene.add(ground);
+
+  const roadMat = new THREE.MeshStandardMaterial({ color: 0x374151, roughness: 0.85 });
+  [[160,12,0,0],[12,160,0,0],[160,8,0,-28],[160,8,0,28],[8,160,-28,0],[8,160,28,0]].forEach(([w,d,x,z]) => {
+    const r = new THREE.Mesh(new THREE.PlaneGeometry(w, d), roadMat);
+    r.rotation.x = -Math.PI / 2; r.position.set(x, 0.03, z); scene.add(r);
+  });
+
+  const bCoords = [
+    [-44,-44,20,14,20],[44,-44,20,16,20],[-44,44,20,12,20],[44,44,20,15,20],
+    [-14,-44,14,11,14],[14,-44,14,13,14],[-14,44,14,12,14],[14,44,14,10,14],
+    [-44,-14,14,15,14],[44,-14,14,12,14],[-44,14,14,11,14],[44,14,14,14,14]
+  ];
+  const bColors = [0x64748b,0x78716c,0x475569,0x52525b,0x3f6212,0x7c2d12];
+  bCoords.forEach(([x,z,w,h,d], i) => {
+    const m = new THREE.Mesh(
+      new THREE.BoxGeometry(w, h, d),
+      new THREE.MeshStandardMaterial({ color: bColors[i % bColors.length], roughness: 0.7 })
+    );
+    m.position.set(x, h / 2, z); scene.add(m);
+    colliders.push({ x, z, hw: w / 2 + 1.1, hd: d / 2 + 1.1 });
+  });
+  function hitsBuilding(x, z) {
+    if (Math.abs(x) > 74 || Math.abs(z) > 74) return true;
+    return colliders.some(c => Math.abs(x - c.x) < c.hw && Math.abs(z - c.z) < c.hd);
+  }
+
+  const state = { joyX: 0, joyY: 0, yaw: 0, slashesLeft: 10, reloading: false, players: [], bursts: [] };
+  let joyId = null, lookId = null, lastX = 0;
+  const joyBase = document.getElementById('joyBase'), joyKnob = document.getElementById('joyKnob');
+  joyBase.addEventListener('touchstart', e => { e.preventDefault(); joyId = e.changedTouches[0].identifier; }, { passive: false });
+  addEventListener('touchstart', e => {
+    for (const t of e.changedTouches) {
+      if (t.identifier !== joyId && t.clientX > innerWidth * 0.35 && lookId === null) { lookId = t.identifier; lastX = t.clientX; }
+    }
+  }, { passive: false });
+  addEventListener('touchmove', e => {
+    for (const t of e.changedTouches) {
+      if (t.identifier === joyId) {
+        const r = joyBase.getBoundingClientRect();
+        let dx = t.clientX - (r.left + r.width / 2), dy = t.clientY - (r.top + r.height / 2);
+        const d = Math.hypot(dx, dy);
+        if (d > 38) { dx = dx / d * 38; dy = dy / d * 38; }
+        state.joyX = dx / 38; state.joyY = dy / 38;
+        joyKnob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+      } else if (t.identifier === lookId) {
+        state.yaw -= (t.clientX - lastX) * 0.008;
+        lastX = t.clientX;
+      }
+    }
+  }, { passive: false });
+  addEventListener('touchend', e => {
+    for (const t of e.changedTouches) {
+      if (t.identifier === joyId) { joyId = null; state.joyX = 0; state.joyY = 0; joyKnob.style.transform = 'translate(-50%,-50%)'; }
+      if (t.identifier === lookId) lookId = null;
+    }
+  });
+
+  function createAnimeRig(styleIdx, isSeeker) {
+    const root = new THREE.Group();
+    const jacketColor = isSeeker ? 0x1e1b4b : (styleIdx === 0 ? 0xf97316 : styleIdx === 1 ? 0x1d4ed8 : 0x111827);
+    const hairColor   = styleIdx === 0 ? 0xfacc15 : styleIdx === 1 ? 0xfbbf24 : 0x18181b;
+    const accentColor = isSeeker ? 0xef4444 : (styleIdx === 1 ? 0x38bdf8 : 0xa855f7);
+    const skinMat = new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.5 });
+    const suitMat = new THREE.MeshStandardMaterial({ color: jacketColor, roughness: 0.45 });
+    const hairMat = new THREE.MeshStandardMaterial({ color: hairColor, roughness: 0.35 });
+    const accMat  = new THREE.MeshStandardMaterial({ color: accentColor, roughness: 0.35 });
+
+    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.33, 1.08, 16), suitMat);
+    torso.position.y = 1.26; root.add(torso);
+    const belt = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.065, 10, 18), accMat);
+    belt.rotation.x = Math.PI / 2; belt.position.y = 0.84; root.add(belt);
+
+    const headPivot = new THREE.Group(); headPivot.position.set(0, 2.04, 0);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.44, 20, 18), skinMat);
+    head.scale.set(0.94, 1.06, 0.95); headPivot.add(head);
+
+    const eyeGeo = new THREE.SphereGeometry(0.068, 10, 10), eyeMat = new THREE.MeshBasicMaterial({ color: 0x0f172a });
+    const eyeL = new THREE.Mesh(eyeGeo, eyeMat); eyeL.position.set(-0.15, 0.04, 0.39);
+    const eyeR = new THREE.Mesh(eyeGeo, eyeMat); eyeR.position.set(0.15, 0.04, 0.39);
+    headPivot.add(eyeL, eyeR);
+
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.48, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.65), hairMat);
+    cap.position.y = 0.06; cap.rotation.x = -0.22; headPivot.add(cap);
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2;
+      const sp = new THREE.Mesh(new THREE.ConeGeometry(0.13, i % 2 === 0 ? 0.72 : 0.52, 8), hairMat);
+      sp.position.set(Math.cos(a) * 0.27, 0.48 + (i === 0 ? 0.18 : 0), Math.sin(a) * 0.27 - 0.06);
+      sp.rotation.set(Math.sin(a) * 0.58 - 0.25, 0, -Math.cos(a) * 0.58);
+      headPivot.add(sp);
+    }
+    if (styleIdx === 1) {
+      const band = new THREE.Mesh(new THREE.TorusGeometry(0.455, 0.06, 10, 22), accMat);
+      band.rotation.x = Math.PI / 2; band.position.y = 0.16; headPivot.add(band);
+    }
+    root.add(headPivot);
+
+    function makeLimb(r, len, mat) {
+      const g = new THREE.Group();
+      const cyl = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 0.85, len, 12), mat);
+      cyl.position.y = -len / 2;
+      const j = new THREE.Mesh(new THREE.SphereGeometry(r * 1.1, 10, 10), mat);
+      g.add(j, cyl); return g;
+    }
+    const armL = makeLimb(0.125, 0.74, suitMat); armL.position.set(-0.56, 1.66, 0);
+    const armR = makeLimb(0.125, 0.74, suitMat); armR.position.set(0.56, 1.66, 0);
+    root.add(armL, armR);
+
+    const swordGroup = new THREE.Group(); swordGroup.position.set(0, -0.64, 0.08);
+    const hilt = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 0.44, 10), new THREE.MeshStandardMaterial({ color: 0x111827 }));
+    hilt.rotation.x = Math.PI / 2;
+    const guard = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.045, 12), accMat);
+    guard.rotation.x = Math.PI / 2; guard.position.z = 0.23;
+    const blade = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.048, 2.05, 8), new THREE.MeshStandardMaterial({ color: 0xf8fafc, metalness: 0.8, roughness: 0.18 }));
+    blade.rotation.x = Math.PI / 2; blade.position.z = 1.26;
+    swordGroup.add(hilt, guard, blade); armR.add(swordGroup);
+
+    const legMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.65 });
+    const legL = makeLimb(0.145, 0.78, legMat); legL.position.set(-0.21, 0.78, 0);
+    const legR = makeLimb(0.145, 0.78, legMat); legR.position.set(0.21, 0.78, 0);
+    root.add(legL, legR);
+
+    const aura = new THREE.Mesh(
+      new THREE.RingGeometry(0.62, 0.78, 24),
+      new THREE.MeshBasicMaterial({ color: isSeeker ? 0xef4444 : 0x38bdf8, side: THREE.DoubleSide, transparent: true, opacity: 0.5 })
+    );
+    aura.rotation.x = -Math.PI / 2; aura.position.y = 0.05; root.add(aura);
+    return { root, headPivot, armL, armR, legL, legR, swordGroup, aura };
+  }
+
+  for (let i = 0; i < 10; i++) {
+    const isSeeker = i < 3;
+    const rig = createAnimeRig(i % 3, isSeeker);
+    let x, z, t = 0;
+    do { x = (Math.random() - 0.5) * 70; z = (Math.random() - 0.5) * 70; t++; } while (hitsBuilding(x, z) && t < 25);
+    rig.root.position.set(x, 0, z); scene.add(rig.root);
+    state.players.push({
+      id: i, isSeeker, hp: 100, alive: true, rig,
+      dir: Math.random() * Math.PI * 2, aiTimer: 0, fleeTimer: 0,
+      slashAnim: 0, walkPhase: Math.random() * 6, leapY: 0, leapVy: 0
+    });
+  }
+  const me = state.players[0];
+  me.isSeeker = true;
+
+  function spawnBurst(pos) {
+    for (let i = 0; i < 24; i++) {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(0.16, 6, 6), new THREE.MeshBasicMaterial({ color: i % 2 ? 0xdc2626 : 0x7f1d1d }));
+      m.position.copy(pos); m.position.y += 1.3;
+      const vel = new THREE.Vector3((Math.random() - 0.5) * 0.45, Math.random() * 0.42 + 0.12, (Math.random() - 0.5) * 0.45);
+      scene.add(m); state.bursts.push({ m, vel, life: 34 });
+    }
+  }
+
+  const slashHud = document.getElementById('slashHud');
+  document.getElementById('slashBtn').addEventListener('pointerdown', () => {
+    if (window.GAME.blocked || state.reloading) return;
+    if (state.slashesLeft <= 0) {
+      state.reloading = true;
+      slashHud.textContent = 'RELOADING 3.5s...';
+      sayJP('リロード中！', 'Rirodo-chu!');
+      setTimeout(() => { state.slashesLeft = 10; state.reloading = false; slashHud.textContent = 'KATANA: 10 / 10'; }, 3500);
+      return;
+    }
+    state.slashesLeft--;
+    slashHud.textContent = `KATANA: ${state.slashesLeft} / 10`;
+    me.slashAnim = 16; playFX(false);
+
+    const fx = Math.sin(state.yaw), fz = Math.cos(state.yaw);
+    let target = null, best = 5.5;
+    for (const p of state.players) {
+      if (p === me || !p.alive) continue;
+      const dx = p.rig.root.position.x - me.rig.root.position.x;
+      const dz = p.rig.root.position.z - me.rig.root.position.z;
+      const d = Math.hypot(dx, dz);
+      if (d < best && (dx * fx + dz * fz) > 0) { best = d; target = p; }
+    }
+    if (target) {
+      target.hp -= 35; target.fleeTimer = 190;
+      target.dir = Math.atan2(target.rig.root.position.z - me.rig.root.position.z, target.rig.root.position.x - me.rig.root.position.x);
+      if (target.hp <= 0) {
+        target.alive = false; me.leapVy = 0.46;
+        playFX(true); spawnBurst(target.rig.root.position);
+        sayJP('終わりだ！', 'Owari da!');
+        setTimeout(() => { target.hp = 100; target.alive = true; target.rig.root.position.set((Math.random() - 0.5) * 60, 0, (Math.random() - 0.5) * 60); }, 3000);
+      } else sayJP('逃げるな！', 'Nigeru na!');
+    } else sayJP('見えたぞ！', 'Mieta zo!');
+  });
+
+  function animateRig(p, moving) {
+    const { rig } = p;
+    if (moving) {
+      p.walkPhase += 0.24;
+      const s = Math.sin(p.walkPhase) * 0.65;
+      rig.legL.rotation.x = s; rig.legR.rotation.x = -s;
+      rig.armL.rotation.x = -s * 0.8;
+      if (p.slashAnim <= 0) rig.armR.rotation.x = s * 0.5;
+    } else {
+      rig.legL.rotation.x *= 0.8; rig.legR.rotation.x *= 0.8;
+      rig.armL.rotation.x *= 0.8;
+    }
+    if (p.slashAnim > 0) { p.slashAnim--; rig.armR.rotation.x = -1.6 + Math.sin((16 - p.slashAnim) * 0.4) * 2.2; }
+  }
+
+  window.GAME.scene = scene;
+  window.GAME.camera = camera;
+  window.GAME.state = state;
+  window.GAME.hitsBuilding = hitsBuilding;
+
+  // Auto-load part2.js if present (ignores 404 silently)
+  const extra = document.createElement('script');
+  extra.src = 'part2.js';
+  document.body.appendChild(extra);
+
+  let lastFrame = performance.now(), lagSamples = 0;
+  function animate(now = performance.now()) {
+    if (window.GAME.blocked) return;
+    requestAnimationFrame(animate);
+
+    const dt = now - lastFrame; lastFrame = now;
+    if (dt > 130) lagSamples++; else lagSamples = Math.max(0, lagSamples - 1);
+    if (lagSamples >= 25) { blockGame('फ़ोन की परफ़ॉर्मेंस बहुत कम है (लगातार अटक रहा है)।'); return; }
+
+    const speed = 0.25;
+    const fwdX = Math.sin(state.yaw), fwdZ = Math.cos(state.yaw);
+    const rightX = Math.cos(state.yaw), rightZ = -Math.sin(state.yaw);
+    const mx = (rightX * state.joyX - fwdX * state.joyY) * speed;
+    const mz = (rightZ * state.joyX - fwdZ * state.joyY) * speed;
+    const moved = Math.hypot(mx, mz) > 0.02;
+    if (!hitsBuilding(me.rig.root.position.x + mx, me.rig.root.position.z)) me.rig.root.position.x += mx;
+    if (!hitsBuilding(me.rig.root.position.x, me.rig.root.position.z + mz)) me.rig.root.position.z += mz;
+    me.rig.root.rotation.y = state.yaw;
+
+    if (me.leapVy !== 0 || me.leapY > 0) {
+      me.leapY += me.leapVy; me.leapVy -= 0.034;
+      if (me.leapY <= 0) { me.leapY = 0; me.leapVy = 0; }
+      me.rig.root.position.y = me.leapY;
+    }
+    animateRig(me, moved);
+
+    for (const p of state.players) {
+      if (p === me || !p.alive) continue;
+      const sp = p.fleeTimer > 0 ? 0.22 : 0.08;
+      if (p.fleeTimer > 0) p.fleeTimer--;
+      if (--p.aiTimer <= 0) { p.dir = Math.random() * Math.PI * 2; p.aiTimer = 70 + Math.random() * 110; }
+      const nx = p.rig.root.position.x + Math.cos(p.dir) * sp;
+      const nz = p.rig.root.position.z + Math.sin(p.dir) * sp;
+      if (!hitsBuilding(nx, nz)) { p.rig.root.position.x = nx; p.rig.root.position.z = nz; }
+      else p.dir += 1.6;
+      p.rig.root.rotation.y = -p.dir + Math.PI / 2;
+      animateRig(p, true);
+    }
+
+    for (let i = state.bursts.length - 1; i >= 0; i--) {
+      const b = state.bursts[i];
+      b.m.position.add(b.vel); b.vel.y -= 0.018; b.life--;
+      if (b.life <= 0) { scene.remove(b.m); state.bursts.splice(i, 1); }
+    }
+
+    camera.position.set(
+      me.rig.root.position.x - Math.sin(state.yaw) * 7.2,
+      me.rig.root.position.y + 4.4,
+      me.rig.root.position.z - Math.cos(state.yaw) * 7.2
+    );
+    camera.lookAt(me.rig.root.position.x, me.rig.root.position.y + 1.5, me.rig.root.position.z);
+    renderer.render(scene, camera);
+  }
+  animate();
+
+  addEventListener('resize', () => {
+    camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+    renderer.setSize(innerWidth, innerHeight);
+  });
+})();
+</script>
+</body>
+</html>
