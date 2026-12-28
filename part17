@@ -1,0 +1,278 @@
+window.GAME = window.GAME || {};
+
+(function () {
+  const state = window.GAME.state;
+  const scene = window.GAME.scene;
+  const hitsBuilding = window.GAME.hitsBuilding;
+  const profile = window.GAME.profile;
+  const saveProfile = window.GAME.saveProfile;
+  const updateLobbyUI = window.GAME.updateLobbyUI;
+  const extraArea = document.getElementById('lobbyExtraArea');
+  if (!state || !scene || !profile || !extraArea || typeof THREE === 'undefined') return;
+
+  const WEAPONS = [
+    { id: 'katana', name: 'Classic Katana', type: 'blade', price: 0, color: 0xf8fafc, dmg: 35, badge: '#cbd5e1' },
+    { id: 'crimson', name: 'Crimson Blade', type: 'blade', price: 80, color: 0xef4444, dmg: 45, badge: '#ef4444' },
+    { id: 'plasma', name: 'Neon Plasma', type: 'blade', price: 150, color: 0x22d3ee, dmg: 55, badge: '#22d3ee' },
+    { id: 'pistol', name: 'Anime Blaster', type: 'gun', price: 220, color: 0xf59e0b, dmg: 40, badge: '#f59e0b' },
+    { id: 'railgun', name: 'Cyber Railgun', type: 'gun', price: 400, color: 0xa855f7, dmg: 65, badge: '#a855f7' }
+  ];
+
+  if (!Array.isArray(profile.unlockedWeapons)) profile.unlockedWeapons = ['katana'];
+  if (!profile.weapon) profile.weapon = 'katana';
+
+  function getWeapon(id) {
+    return WEAPONS.find(w => w.id === id) || WEAPONS[0];
+  }
+
+  // 1. Rebuild 3D Weapon Mesh in Player's Hand
+  function applyWeapon(weaponId) {
+    const me = state.players && state.players[0];
+    if (!me || !me.rig || !me.rig.swordGroup) return;
+    const w = getWeapon(weaponId);
+    const sg = me.rig.swordGroup;
+
+    while (sg.children.length > 0) sg.remove(sg.children[0]);
+
+    if (w.type === 'blade') {
+      const hilt = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.05, 0.05, 0.44, 10),
+        new THREE.MeshStandardMaterial({ color: 0x111827 })
+      );
+      hilt.rotation.x = Math.PI / 2;
+
+      const guard = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.16, 0.16, 0.05, 12),
+        new THREE.MeshStandardMaterial({ color: 0xfacc15 })
+      );
+      guard.rotation.x = Math.PI / 2;
+      guard.position.z = 0.23;
+
+      const blade = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.015, 0.05, 2.15, 8),
+        new THREE.MeshStandardMaterial({
+          color: w.color,
+          emissive: w.id === 'katana' ? 0x000000 : w.color,
+          emissiveIntensity: w.id === 'katana' ? 0 : 0.65,
+          metalness: 0.8,
+          roughness: 0.2
+        })
+      );
+      blade.rotation.x = Math.PI / 2;
+      blade.position.z = 1.3;
+      sg.add(hilt, guard, blade);
+    } else {
+      // 3D Gun Model (Blaster / Railgun)
+      const isHeavy = w.id === 'railgun';
+      const body = new THREE.Mesh(
+        new THREE.BoxGeometry(isHeavy ? 0.28 : 0.2, isHeavy ? 0.3 : 0.22, isHeavy ? 1.45 : 0.95),
+        new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.7, roughness: 0.3 })
+      );
+      body.position.set(0, 0.05, isHeavy ? 0.65 : 0.42);
+
+      const core = new THREE.Mesh(
+        new THREE.BoxGeometry(isHeavy ? 0.3 : 0.22, 0.09, isHeavy ? 1.1 : 0.6),
+        new THREE.MeshBasicMaterial({ color: w.color })
+      );
+      core.position.set(0, 0.12, isHeavy ? 0.7 : 0.45);
+
+      const grip = new THREE.Mesh(
+        new THREE.BoxGeometry(0.14, 0.34, 0.18),
+        new THREE.MeshStandardMaterial({ color: 0x0f172a })
+      );
+      grip.position.set(0, -0.15, 0.12);
+      sg.add(body, core, grip);
+    }
+
+    const slashBtn = document.getElementById('slashBtn');
+    if (slashBtn) {
+      slashBtn.innerHTML = w.type === 'gun'
+        ? 'SHOOT<br><span style="font-size:10px;">(GUN)</span>'
+        : 'SLASH<br><span style="font-size:10px;">(10x)</span>';
+    }
+  }
+
+  window.GAME.applyWeapon = applyWeapon;
+  applyWeapon(profile.weapon);
+
+  // 2. Gun Shooting System hooked to existing SLASH button
+  const bullets = [];
+  function playLaserFX(heavy) {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = heavy ? 'sawtooth' : 'square';
+      o.frequency.setValueAtTime(heavy ? 680 : 1100, ctx.currentTime);
+      o.frequency.exponentialRampToValueAtTime(140, ctx.currentTime + 0.16);
+      g.gain.setValueAtTime(0.15, ctx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.18);
+      o.connect(g); g.connect(ctx.destination);
+      o.start(); o.stop(ctx.currentTime + 0.19);
+    } catch (_) {}
+  }
+
+  const slashBtn = document.getElementById('slashBtn');
+  if (slashBtn) {
+    slashBtn.addEventListener('pointerdown', () => {
+      const me = state.players && state.players[0];
+      const w = getWeapon(profile.weapon);
+      if (!me || !me.alive || window.GAME.blocked || state.reloading || w.type !== 'gun') return;
+
+      playLaserFX(w.id === 'railgun');
+      const isHeavy = w.id === 'railgun';
+      const b = new THREE.Mesh(
+        new THREE.SphereGeometry(isHeavy ? 0.24 : 0.16, 8, 8),
+        new THREE.MeshBasicMaterial({ color: w.color })
+      );
+      b.position.set(me.rig.root.position.x, me.rig.root.position.y + 1.45, me.rig.root.position.z);
+      scene.add(b);
+
+      bullets.push({
+        mesh: b,
+        vx: Math.sin(state.yaw) * (isHeavy ? 1.7 : 1.4),
+        vz: Math.cos(state.yaw) * (isHeavy ? 1.7 : 1.4),
+        dmg: w.dmg,
+        life: 40
+      });
+    });
+  }
+
+  setInterval(() => {
+    if (window.GAME.blocked) return;
+    const players = state.players || [];
+    for (let i = bullets.length - 1; i >= 0; i--) {
+      const b = bullets[i];
+      b.mesh.position.x += b.vx;
+      b.mesh.position.z += b.vz;
+      b.life--;
+
+      let hit = false;
+      if (hitsBuilding && hitsBuilding(b.mesh.position.x, b.mesh.position.z)) {
+        hit = true;
+      } else {
+        for (let j = 1; j < players.length; j++) {
+          const p = players[j];
+          if (!p.alive || !p.rig || !p.rig.root) continue;
+          const d = Math.hypot(
+            p.rig.root.position.x - b.mesh.position.x,
+            p.rig.root.position.z - b.mesh.position.z
+          );
+          if (d < 1.5) {
+            p.hp -= b.dmg;
+            p.fleeTimer = 200;
+            if (p.hp <= 0) {
+              p.alive = false;
+              setTimeout(() => {
+                p.hp = 100;
+                p.alive = true;
+                p.rig.root.position.set((Math.random() - 0.5) * 60, 0, (Math.random() - 0.5) * 60);
+              }, 3000);
+            }
+            hit = true;
+            break;
+          }
+        }
+      }
+
+      if (hit || b.life <= 0) {
+        scene.remove(b.mesh);
+        bullets.splice(i, 1);
+      }
+    }
+  }, 40);
+
+  // 3. WEAPONS SHOP Button inside Main Lobby
+  const openWeaponsBtn = document.createElement('button');
+  openWeaponsBtn.id = 'openWeaponsShopBtn';
+  openWeaponsBtn.textContent = 'WEAPONS SHOP';
+  openWeaponsBtn.style.cssText =
+    'padding:10px 20px;border-radius:999px;border:2px solid #f59e0b;' +
+    'background:rgba(15,23,42,0.9);color:#fde68a;font-weight:900;font-size:13px;';
+  extraArea.appendChild(openWeaponsBtn);
+
+  // 4. Weapons Shop Modal Overlay
+  const modal = document.createElement('div');
+  modal.id = 'weaponsShopModal';
+  modal.style.cssText =
+    'position:fixed;inset:0;background:rgba(2,6,23,0.94);color:#fff;display:none;' +
+    'flex-direction:column;align-items:center;justify-content:center;z-index:245;' +
+    'padding:16px;font-family:system-ui,sans-serif;';
+
+  modal.innerHTML = `
+    <div style="width:100%;max-width:440px;background:#0f172a;border:2px solid #f59e0b;border-radius:18px;padding:16px;max-height:86vh;overflow-y:auto;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <h2 style="font-size:18px;color:#f59e0b;">WEAPONS & GUNS</h2>
+        <div style="font-size:13px;font-weight:900;color:#facc15;">COINS: <span id="wShopCoins">0</span></div>
+      </div>
+      <div id="weaponsGrid" style="display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:14px;"></div>
+      <button id="closeWeaponsBtn" style="width:100%;padding:10px;border-radius:12px;border:none;background:#334155;color:#fff;font-weight:900;font-size:13px;">CLOSE</button>
+    </div>
+  `;
+  document.body.appendChild(modal);
+
+  const grid = document.getElementById('weaponsGrid');
+  const wShopCoins = document.getElementById('wShopCoins');
+
+  function renderWeapons() {
+    if (!grid) return;
+    wShopCoins.textContent = profile.coins;
+    grid.innerHTML = '';
+
+    WEAPONS.forEach(w => {
+      const unlocked = profile.unlockedWeapons.includes(w.id);
+      const equipped = profile.weapon === w.id;
+
+      const card = document.createElement('div');
+      card.style.cssText =
+        `background:#1e293b;border:2px solid ${equipped ? '#facc15' : '#334155'};` +
+        'border-radius:12px;padding:10px;text-align:center;';
+
+      card.innerHTML = `
+        <div style="display:inline-block;padding:2px 8px;border-radius:999px;background:${w.badge};color:#0f172a;font-size:9px;font-weight:900;margin-bottom:6px;">
+          ${w.type === 'gun' ? 'GUN' : 'BLADE'} • DMG ${w.dmg}
+        </div>
+        <div style="font-size:12px;font-weight:900;margin-bottom:4px;">${w.name}</div>
+        <div style="font-size:11px;color:#facc15;margin-bottom:8px;">${unlocked ? 'UNLOCKED' : w.price + ' COINS'}</div>
+        <button style="width:100%;padding:6px;border-radius:8px;border:none;font-weight:900;font-size:11px;background:${
+          equipped ? '#22c55e' : unlocked ? '#38bdf8' : '#f59e0b'
+        };color:#0f172a;">
+          ${equipped ? 'EQUIPPED' : unlocked ? 'EQUIP' : 'BUY'}
+        </button>
+      `;
+
+      card.querySelector('button').addEventListener('click', () => {
+        if (unlocked) {
+          profile.weapon = w.id;
+          applyWeapon(w.id);
+          saveProfile();
+          renderWeapons();
+        } else if (profile.coins >= w.price) {
+          profile.coins -= w.price;
+          profile.unlockedWeapons.push(w.id);
+          profile.weapon = w.id;
+          applyWeapon(w.id);
+          saveProfile();
+          if (updateLobbyUI) updateLobbyUI();
+          renderWeapons();
+        } else {
+          alert('कॉइन कम हैं! मैप से और कॉइन इकट्ठा करो।');
+        }
+      });
+
+      grid.appendChild(card);
+    });
+  }
+
+  openWeaponsBtn.addEventListener('click', () => {
+    renderWeapons();
+    modal.style.display = 'flex';
+  });
+  document.getElementById('closeWeaponsBtn').addEventListener('click', () => {
+    modal.style.display = 'none';
+  });
+
+  // 5. Next-part loader hook (Part 18: Player Upgrades & Optimization)
+  const nextScript = document.createElement('script');
+  nextScript.src = 'part18.js';
+  document.body.appendChild(nextScript);
+})();
