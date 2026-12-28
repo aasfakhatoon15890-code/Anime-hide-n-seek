@@ -1,3 +1,4 @@
+
 window.GAME = window.GAME || {};
 
 (function () {
@@ -62,4 +63,62 @@ window.GAME = window.GAME || {};
         <div id="profNextText" style="font-size:11px;color:#94a3b8;margin-top:5px;"></div>
       </div>
 
-      <div style="display:grid;grid-template-columns:repeat(2,1fr);gap
+      <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:16px;text-align:center;">
+        <div style="background:#1e293b;border-radius:12px;padding:10px;">
+          <div style="font-size:10px;color:#94a3b8;font-weight:800;">TOTAL KO</div>
+          <div id="profKO" style="font-size:18px;font-weight:900;color:#f43f5e;">0</div>
+        </div>
+        <div style="background:#1e293b;border-radius:12px;padding:10px;">
+          <div style="font-size:10px;color:#94a3b8;font-weight:800;">COINS BALANCE</div>
+          <div id="profCoins" style="font-size:18px;font-weight:900;color:#facc15;">0</div>
+        </div>
+        <div style="background:#1e293b;border-radius:12px;padding:10px;">
+          <div style="font-size:10px;color:#94a3b8;font-weight:800;">SKINS OWNED</div>
+          <div id="profSkins" style="font-size:18px;font-weight:900;color:#38bdf8;">1</div>
+        </div>
+        <div style="background:#1e293b;border-radius:12px;padding:10px;">
+          <div style="font-size:10px;color:#94a3b8;font-weight:800;">WEAPONS OWNED</div>
+          <div id="profWeapons" style="font-size:18px;font-weight:900;color:#f59e0b;">1</div>
+        </div>
+      </div>
+
+      <button id="closeProfBtn" style="width:100%;padding:10px;border-radius:12px;border:none;background:#334155;color:#fff;font-weight:900;font-size:13px;">CLOSE</button>
+    </div>
+  `;
+  document.body.appendChild(modal);
+
+  function renderProfileCard() {
+    const ko = profile.stats.totalKO || 0;
+    const { current, next, pct } = getRankInfo(ko);
+
+    document.getElementById('profName').textContent = profile.name || 'Player';
+    const badge = document.getElementById('profRankBadge');
+    badge.textContent = 'RANK: ' + current.name;
+    badge.style.color = current.color;
+    badge.style.background = current.bg;
+    badge.style.borderColor = current.color;
+
+    document.getElementById('profRankBar').style.width = pct + '%';
+    document.getElementById('profNextText').textContent = next
+      ? `अगली रैंक (${next.name}) के लिए ${next.minKO - ko} KO और चाहिए`
+      : 'MAX RANK UNLOCKED!';
+
+    document.getElementById('profKO').textContent = ko;
+    document.getElementById('profCoins').textContent = profile.coins || 0;
+    document.getElementById('profSkins').textContent = (profile.unlockedSkins || ['default']).length;
+    document.getElementById('profWeapons').textContent = (profile.unlockedWeapons || ['katana']).length;
+  }
+
+  openProfBtn.addEventListener('click', () => {
+    renderProfileCard();
+    modal.style.display = 'flex';
+  });
+  document.getElementById('closeProfBtn').addEventListener('click', () => {
+    modal.style.display = 'none';
+  });
+
+  // 3. Next-part loader hook (Part 21: Lobby Settings & Controls)
+  const nextScript = document.createElement('script');
+  nextScript.src = 'part21.js';
+  document.body.appendChild(nextScript);
+})();
